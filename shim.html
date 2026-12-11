@@ -1,0 +1,89 @@
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+#rkLogin{position:fixed;inset:0;z-index:60;background:#0f121bcc;display:flex;align-items:center;justify-content:center;padding:16px}
+#rkLogin[hidden],#rkSenha[hidden]{display:none}#rkSenha{position:fixed;inset:0;z-index:61;background:#0f121bcc;display:flex;align-items:center;justify-content:center;padding:16px}#rkSenha form{background:#f8f9fb;color:#1d2230;border-radius:14px;padding:22px;max-width:380px;width:100%;display:grid;gap:10px;font-family:'Alegreya Sans',system-ui,sans-serif}#rkSenha h2{margin:0;font-family:'Cormorant SC',serif;font-size:28px}#rkSenha p{margin:0;font-size:14px;opacity:.75}#rkSenha .row{display:flex;gap:8px}#rkSenha .row button{flex:1}#rkSenha .pri{background:#8a6a24;border-color:#8a6a24;color:#fff;font-weight:700}#rkLogin .lnk{background:none;border:0;padding:0;min-height:0;color:inherit;opacity:.75;text-decoration:underline;justify-self:start;cursor:pointer;font:inherit;font-size:14px}@media(prefers-color-scheme:dark){#rkSenha form{background:#171b27;color:#e7e3da}}
+#rkLogin form{background:#f8f9fb;color:#1d2230;border-radius:14px;padding:22px;max-width:380px;width:100%;display:grid;gap:10px;font-family:'Alegreya Sans',system-ui,sans-serif}
+@media(prefers-color-scheme:dark){#rkLogin form{background:#171b27;color:#e7e3da}}
+#rkLogin h2{margin:0;font-family:'Cormorant SC',serif;font-size:28px}
+#rkLogin p{margin:0;font-size:14px;opacity:.75}
+#rkLogin .row{display:flex;gap:8px}#rkLogin .row button{flex:1}
+#rkLogin .pri{background:#8a6a24;border-color:#8a6a24;color:#fff;font-weight:700}
+#rkMsg{font-size:14px;min-height:1.2em}
+</style>
+<div id="rkLogin" hidden><form autocomplete="on">
+  <h2>Ruined Kings</h2><p>Entre com seu e-mail e senha. Primeira vez? Crie a conta.</p>
+  <label>E-mail<input id="rkEmail" type="email" autocomplete="email" required></label>
+  <label>Senha<input id="rkPass" type="password" autocomplete="current-password" minlength="6" required></label>
+  <div class="row"><button class="pri" id="rkIn" type="submit">Entrar</button><button id="rkUp" type="button">Criar conta</button></div>
+  <button type="button" id="rkFg" class="lnk">Esqueci minha senha</button>
+  <span id="rkMsg" role="status"></span>
+</form></div>
+<div id="rkSenha" hidden><form autocomplete="on">
+  <h2>Nova senha</h2><p id="rkSenhaP">Escolha uma senha nova para sua conta.</p>
+  <label>Nova senha<input id="rkNova" type="password" autocomplete="new-password" minlength="6" required></label>
+  <label>Repita a senha<input id="rkNova2" type="password" autocomplete="new-password" minlength="6" required></label>
+  <div class="row"><button class="pri" type="submit">Salvar senha</button><button type="button" id="rkSenhaX">Cancelar</button></div>
+  <span id="rkSenhaMsg" role="status"></span>
+</form></div>
+<script>
+/* Camada que imita o banco e o login do Claude usando o Supabase, para o hub rodar fora do Claude. */
+(()=>{
+const CFG={url:'SUPABASE_URL',key:'SUPABASE_ANON_KEY'};
+const sb=window.supabase.createClient(CFG.url,CFG.key);
+window.rkLive=(()=>{let ch=null,ok=false,meta=null,starting=null;const L={},P=[];
+  const start=()=>starting||(starting=(async()=>{await authed;const uid=session&&session.user.id;if(!uid)return;
+    try{await sb.realtime.setAuth(session.access_token)}catch(_){}
+    ch=sb.channel('rk_mesa_live',{config:{private:true,broadcast:{self:false},presence:{key:uid}}});
+    for(const ev of ['drag','mesa','pos','dado','area'])ch.on('broadcast',{event:ev},m=>(L[ev]||[]).forEach(f=>{try{f(m.payload)}catch(_){}}));
+    ch.on('presence',{event:'sync'},()=>{const st=ch.presenceState();P.forEach(f=>{try{f(st)}catch(_){}})});
+    ch.subscribe(st=>{ok=st==='SUBSCRIBED';if(ok&&meta)ch.track(meta)})})());
+  return{on(ev,f){(L[ev]=L[ev]||[]).push(f);start()},presence(f){P.push(f);start()},track(m){meta=m;start();if(ok&&ch)ch.track(m)},
+    get ok(){return ok},send(ev,payload){start();if(!ok||!ch)return;try{const r=ch.send({type:'broadcast',event:ev,payload});if(r&&r.catch)r.catch(()=>{})}catch(_){}}}})();
+window.rkStorage={upload:async(path,blob)=>{const {error}=await sb.storage.from('regioes').upload(path,blob,{upsert:false,contentType:blob.type||'image/jpeg',cacheControl:'31536000'});if(error)throw error;return sb.storage.from('regioes').getPublicUrl(path).data.publicUrl}};
+const box=document.getElementById('rkLogin'),msg=t=>document.getElementById('rkMsg').textContent=t;
+let session=null,papel='jogador',ready;
+const authed=new Promise(r=>ready=r);
+async function boot(s){session=s;if(!s){box.hidden=false;return}
+  box.hidden=true;const {data}=await sb.from('membros').select('papel').eq('user_id',s.user.id).maybeSingle();papel=data&&data.papel||'jogador';ready()}
+sb.auth.getSession().then(({data})=>boot(data.session));
+const senhaBox=document.getElementById('rkSenha'),smsg=t=>document.getElementById('rkSenhaMsg').textContent=t;
+const abrirSenha=rec=>{document.getElementById('rkSenhaP').textContent=rec?'Você entrou pelo link de recuperação. Escolha agora uma senha nova.':'Escolha uma senha nova para sua conta.';smsg('');senhaBox.hidden=false;setTimeout(()=>document.getElementById('rkNova').focus(),50)};
+window.rkTrocarSenha=()=>abrirSenha(false);
+senhaBox.querySelector('form').onsubmit=async e=>{e.preventDefault();const a=document.getElementById('rkNova').value,b=document.getElementById('rkNova2').value;if(a.length<6)return smsg('Use 6 ou mais letras.');if(a!==b)return smsg('As duas senhas estão diferentes.');smsg('Salvando…');
+  const {error}=await sb.auth.updateUser({password:a});if(error)return smsg(error.message);smsg('Senha trocada!');setTimeout(()=>{senhaBox.hidden=true;try{history.replaceState(null,'',location.pathname)}catch(_){}},900)};
+document.getElementById('rkSenhaX').onclick=()=>{senhaBox.hidden=true};
+document.getElementById('rkFg').onclick=async()=>{const email=document.getElementById('rkEmail').value.trim();if(!email)return msg('Digite seu e-mail acima e clique de novo.');msg('Enviando…');
+  const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+'/'});msg(error?(/rate|seconds/i.test(error.message)?'Espere um pouco antes de pedir outro link.':error.message):'Se o e-mail estiver cadastrado, chegou um link. Abra-o neste aparelho para criar a senha nova.')};
+if(/type=recovery/.test(location.hash))setTimeout(()=>abrirSenha(true),0);
+sb.auth.onAuthStateChange((ev,s)=>{if(ev==='PASSWORD_RECOVERY'){if(!session&&s)boot(s);abrirSenha(true);return}if(ev==='SIGNED_IN'&&!session)boot(s);if(ev==='SIGNED_OUT')location.reload()});
+const cred=()=>({email:document.getElementById('rkEmail').value.trim(),password:document.getElementById('rkPass').value});
+box.querySelector('form').onsubmit=async e=>{e.preventDefault();msg('Entrando…');const {error}=await sb.auth.signInWithPassword(cred());if(error)msg(error.message==='Invalid login credentials'?'E-mail ou senha errados.':error.message)};
+document.getElementById('rkUp').onclick=async()=>{const c=cred();if(!c.email||c.password.length<6)return msg('Digite e-mail e uma senha de 6 ou mais letras.');msg('Criando conta…');
+  const {data,error}=await sb.auth.signUp(c);if(error)return msg(error.message);if(!data.session)msg('Conta criada. Confirme pelo link enviado ao seu e-mail e depois entre.')};
+addEventListener('DOMContentLoaded',()=>{const h=document.querySelector('.shell');if(!h)return;const p=document.createElement('button');p.className='bk sm';p.textContent='Senha';p.title='Trocar minha senha';p.onclick=()=>window.rkTrocarSenha();h.appendChild(p);const b=document.createElement('button');b.className='bk sm';b.textContent='Sair';b.onclick=()=>sb.auth.signOut();h.appendChild(b)});
+const errCode=e=>!e?null:(e.code==='42501'||/row-level security|permission/i.test(e.message||''))?'invalid_argument':'unavailable';
+const fail=e=>{const x=new Error(e.message);x.code=errCode(e);throw x};
+function collection(col){return{
+  doc:id=>({
+    set:async d=>{const {error}=await sb.from('docs').upsert({col,id,data:d,updated_at:new Date().toISOString()});if(error)fail(error)},
+    delete:async()=>{const {error}=await sb.from('docs').delete().eq('col',col).eq('id',id);if(error)fail(error)}}),
+  onSnapshot(cb,onErr){let t=null,alive=true,cache=new Map();
+    const emit=()=>cb({docs:[...cache].map(([id,d])=>({id,data:()=>d})),metadata:{fromCache:false}});
+    const load=async()=>{const {data,error}=await sb.from('docs').select('id,data').eq('col',col);if(!alive)return;if(error){onErr&&onErr(error);return}
+      cache=new Map(data.map(r=>[r.id,r.data]));emit()};
+    const later=()=>{clearTimeout(t);t=setTimeout(load,150)};
+    load();const ch=sb.channel('rk_'+col+'_'+Math.random().toString(36).slice(2))
+      .on('postgres_changes',{event:'*',schema:'public',table:'docs',filter:'col=eq.'+col},p=>{if(p.eventType==='DELETE')return;const r=p.new;if(r&&r.col===col&&r.id!=null&&r.data!=null){cache.set(r.id,r.data);emit()}else later()})
+      .on('postgres_changes',{event:'DELETE',schema:'public',table:'docs'},p=>{const o=p.old||{};if(o.col&&o.col!==col)return;if(o.id!=null&&o.col===col){cache.delete(o.id);emit()}else later()})
+      .subscribe(st=>{if(st==='SUBSCRIBED')load()});
+    addEventListener('focus',load);
+    return()=>{alive=false;sb.removeChannel(ch)}}}}
+const db={collection};
+const nomeDe=r=>({id:r.user_id,name:(r.email||'').split('@')[0]||r.email||'',email:r.email||'',papel:r.papel});
+const user={isOwner:async()=>papel==='mestre',canEdit:async()=>papel==='mestre',id:async()=>session&&session.user.id,
+  search:async()=>{const {data,error}=await sb.from('membros').select('user_id,email,papel').order('email');if(error)return [];return data.map(nomeDe)},
+  profiles:async ids=>{if(!ids||!ids.length)return {};const {data}=await sb.from('membros').select('user_id,email,papel').in('user_id',ids.filter(x=>/^[0-9a-f-]{36}$/.test(x)));const o={};(data||[]).forEach(r=>o[r.user_id]=nomeDe(r));return o}};
+const downloads={save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download=filename;document.body.appendChild(a);a.click();a.remove()}};
+window.claude={use:async n=>{if(n==='downloads')return downloads;await authed;return n==='db'?db:n==='user'?user:null}};
+})();
+</script>
